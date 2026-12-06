@@ -45,8 +45,7 @@ SHIFTS = [(0, 0), (6, 4), (-4, 8), (8, -4), (-6, -6), (2, 10)]
 CLOCK_SHIFTS = [(0, 0), (-480, -300), (420, 260), (-300, 320), (480, -280), (120, -360), (-120, 360)]
 SLIDE_SECONDS = 20
 # (slide, view keys of which one has to be set for it to show), in order.
-# The "app" slot shows the movies to watch instead of the app while there are any.
-SLIDES = [("days", ("weather.days",)), ("app", ("app.image", "watchlist.n"))]
+SLIDES = [("days", ("weather.days",)), ("watch", ("watchlist.n",))]
 # The movies to watch card features one film at a time, the next this often.
 WATCH_SECONDS = 15
 WATCH_FIELDS = ("title", "line", "ratings", "poster")

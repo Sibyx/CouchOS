@@ -410,6 +410,7 @@ struct ItemView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                lineage
                 actions
                 if let summary = shown.summary {
                     Text(summary).font(.subheadline).foregroundStyle(.secondary)
@@ -512,6 +513,40 @@ struct ItemView: View {
                 }
                 .buttonStyle(.bordered)
             }
+        }
+    }
+
+    /// Up from an episode to its season and show (from a season to its
+    /// show): Continue Watching and search open the episode itself, and
+    /// without these there was no way on to the rest of the series.
+    @ViewBuilder private var lineage: some View {
+        let links = lineageLinks
+        if !links.isEmpty {
+            HStack(spacing: 10) {
+                ForEach(links) { link in
+                    NavigationLink(value: link) {
+                        Label(link.title, systemImage: link.type == "show" ? "tv" : "square.stack.3d.up")
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 30)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+    }
+
+    private var lineageLinks: [PlexItem] {
+        let show = { (key: String?) in key.map { PlexItem(key: $0, type: "show", title: shown.show ?? "Show") } }
+        switch shown.type {
+        case "episode":
+            let season = shown.parent.map { key in
+                PlexItem(key: key, type: "season", title: shown.season.map { $0 == 0 ? "Specials" : "Season \($0)" } ?? "Season")
+            }
+            return [show(shown.grandparent), season].compactMap { $0 }
+        case "season":
+            return [show(shown.parent)].compactMap { $0 }
+        default:
+            return []
         }
     }
 

@@ -16,10 +16,11 @@
      shows only cards with something in them: a message from the app
      (first, yellow, two slots wide: the next days step aside for it), TO DO
      when it has items, what is playing when something plays audio only (AirPlay from
-     Spotify, Plex music), and next days and the app. What doesn't fit
+     Spotify, Plex music), next days (one card: today's weather already has
+     the left column) and the movies to watch. What doesn't fit
      shares the last slot as a carousel, a slide every 20 s
      (Window.Property(slide), set by dashboard.py; a slide without data is
-     skipped). With nothing on the board, next days goes wide (five days).
+     skipped). There is no QR code for the app any more (2026-12-05).
 
      Fonts are Estuary's (Kodi's default skin), used at their native size:
      scaling a font with a zoom animation scales its glyph texture, which
@@ -31,7 +32,7 @@
      Now playing comes from Kodi itself: Player.*, MusicPlayer.* (Plex music)
      and Window(Home).Property(AirPlay.*) (inputstream.airplay, CouchOS patch
      0003: its player item has no info tag, so the artist is only there).
-     Images dashd draws (duck, QR) are exactly the size placed here, within
+     Images dashd draws (the duck) are exactly the size placed here, within
      Kodi's 540 px image texture limit, so they are never scaled.
      Textures: white.png, card.png (rounded, 9-sliced with border 24),
      dot.png; all white, tinted with colordiffuse.
@@ -218,12 +219,13 @@
                  the TO DO list has items, else 0.
                  With a message: the message first, yellow, two slots wide
                  (next days step aside), then TO DO, else now playing, else
-                 the app.
+                 the movies to watch.
                  Without one:
-                   1  TO DO, then now playing + the carousel, else next
-                      days + the app, both at once
-                   0  now playing + next days + the app, else next days
-                      wide (five days) + the app -->
+                   1  TO DO, then now playing + the carousel (next days, to
+                      watch), else next days + to watch, both at once
+                   0  now playing (when audio plays) + next days + to watch
+                 Next days is never wider than one slot: the weather has
+                 the left column already. -->
             <control type="grouplist">
                 <left>72</left><top>712</top><width>1776</width><height>304</height>
                 <orientation>horizontal</orientation>
@@ -385,11 +387,12 @@
                     </control>
                 </control>
 
-                <!-- next days, four of them: a card of its own when there's
-                     room, else a carousel slide -->
+                <!-- next days, four of them: one card (never two slots: the
+                     weather has the left column already), in a free slot,
+                     else a carousel slide -->
                 <control type="group">
                     <width>570</width><height>304</height>
-                    <visible>String.IsEmpty(Window.Property(board.message)) + !String.IsEmpty(Window.Property(weather.days)) + [[String.IsEqual(Window.Property(board.cards),1) + [!Player.HasAudio | String.IsEqual(Window.Property(slide),days)]] | [String.IsEqual(Window.Property(board.cards),0) + Player.HasAudio]]</visible>
+                    <visible>String.IsEmpty(Window.Property(board.message)) + !String.IsEmpty(Window.Property(weather.days)) + [[String.IsEqual(Window.Property(board.cards),1) + [!Player.HasAudio | String.IsEqual(Window.Property(slide),days)]] | String.IsEqual(Window.Property(board.cards),0)]</visible>
                     <animation effect="fade" time="400">Visible</animation>
                     <control type="image"><left>0</left><top>0</top><width>570</width><height>304</height><texture border="24" colordiffuse="14FFFFFF">card.png</texture></control>
                     <control type="label">
@@ -428,91 +431,15 @@
                     </control>
                 </control>
 
-                <!-- next days, wide: five of them, when nothing else is in
-                     the row but the app (two slots: 570 + 33 + 570) -->
-                <control type="group">
-                    <width>1173</width><height>304</height>
-                    <visible>String.IsEmpty(Window.Property(board.message)) + !String.IsEmpty(Window.Property(weather.days)) + String.IsEqual(Window.Property(board.cards),0) + !Player.HasAudio</visible>
-                    <animation effect="fade" time="400">Visible</animation>
-                    <control type="image"><left>0</left><top>0</top><width>1173</width><height>304</height><texture border="24" colordiffuse="14FFFFFF">card.png</texture></control>
-                    <control type="label">
-                        <left>32</left><top>22</top><width>1109</width><height>28</height>
-                        <font>font12</font><textcolor>FFFFD23F</textcolor>
-                        <label>NEXT DAYS</label>
-                    </control>
-                    <!-- 5 x 221 from 32. Written out, like the hours. -->
-                    <control type="group"><left>32</left><top>58</top>
-                        <control type="label"><left>0</left><top>0</top><width>221</width><height>34</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day1.name)]</label></control>
-                        <control type="image"><left>74</left><top>38</top><width>72</width><height>72</height><aspectratio>keep</aspectratio><texture>$INFO[Window.Property(weather.day1.icon),resource://resource.images.weathericons.default/,.png]</texture></control>
-                        <control type="label"><left>0</left><top>114</top><width>221</width><height>46</height><align>center</align><font>font37</font><textcolor>FFF2F2F2</textcolor><label>$INFO[Window.Property(weather.day1.high)]</label></control>
-                        <control type="label"><left>0</left><top>160</top><width>221</width><height>36</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day1.low)]</label></control>
-                        <control type="label"><left>0</left><top>198</top><width>221</width><height>30</height><align>center</align><font>font12</font><textcolor>FF7FB2E5</textcolor><label>$INFO[Window.Property(weather.day1.rain)]</label></control>
-                    </control>
-                    <control type="group"><left>253</left><top>58</top>
-                        <control type="label"><left>0</left><top>0</top><width>221</width><height>34</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day2.name)]</label></control>
-                        <control type="image"><left>74</left><top>38</top><width>72</width><height>72</height><aspectratio>keep</aspectratio><texture>$INFO[Window.Property(weather.day2.icon),resource://resource.images.weathericons.default/,.png]</texture></control>
-                        <control type="label"><left>0</left><top>114</top><width>221</width><height>46</height><align>center</align><font>font37</font><textcolor>FFF2F2F2</textcolor><label>$INFO[Window.Property(weather.day2.high)]</label></control>
-                        <control type="label"><left>0</left><top>160</top><width>221</width><height>36</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day2.low)]</label></control>
-                        <control type="label"><left>0</left><top>198</top><width>221</width><height>30</height><align>center</align><font>font12</font><textcolor>FF7FB2E5</textcolor><label>$INFO[Window.Property(weather.day2.rain)]</label></control>
-                    </control>
-                    <control type="group"><left>474</left><top>58</top>
-                        <control type="label"><left>0</left><top>0</top><width>221</width><height>34</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day3.name)]</label></control>
-                        <control type="image"><left>74</left><top>38</top><width>72</width><height>72</height><aspectratio>keep</aspectratio><texture>$INFO[Window.Property(weather.day3.icon),resource://resource.images.weathericons.default/,.png]</texture></control>
-                        <control type="label"><left>0</left><top>114</top><width>221</width><height>46</height><align>center</align><font>font37</font><textcolor>FFF2F2F2</textcolor><label>$INFO[Window.Property(weather.day3.high)]</label></control>
-                        <control type="label"><left>0</left><top>160</top><width>221</width><height>36</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day3.low)]</label></control>
-                        <control type="label"><left>0</left><top>198</top><width>221</width><height>30</height><align>center</align><font>font12</font><textcolor>FF7FB2E5</textcolor><label>$INFO[Window.Property(weather.day3.rain)]</label></control>
-                    </control>
-                    <control type="group"><left>695</left><top>58</top>
-                        <control type="label"><left>0</left><top>0</top><width>221</width><height>34</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day4.name)]</label></control>
-                        <control type="image"><left>74</left><top>38</top><width>72</width><height>72</height><aspectratio>keep</aspectratio><texture>$INFO[Window.Property(weather.day4.icon),resource://resource.images.weathericons.default/,.png]</texture></control>
-                        <control type="label"><left>0</left><top>114</top><width>221</width><height>46</height><align>center</align><font>font37</font><textcolor>FFF2F2F2</textcolor><label>$INFO[Window.Property(weather.day4.high)]</label></control>
-                        <control type="label"><left>0</left><top>160</top><width>221</width><height>36</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day4.low)]</label></control>
-                        <control type="label"><left>0</left><top>198</top><width>221</width><height>30</height><align>center</align><font>font12</font><textcolor>FF7FB2E5</textcolor><label>$INFO[Window.Property(weather.day4.rain)]</label></control>
-                    </control>
-                    <control type="group"><left>916</left><top>58</top>
-                        <control type="label"><left>0</left><top>0</top><width>221</width><height>34</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day5.name)]</label></control>
-                        <control type="image"><left>74</left><top>38</top><width>72</width><height>72</height><aspectratio>keep</aspectratio><texture>$INFO[Window.Property(weather.day5.icon),resource://resource.images.weathericons.default/,.png]</texture></control>
-                        <control type="label"><left>0</left><top>114</top><width>221</width><height>46</height><align>center</align><font>font37</font><textcolor>FFF2F2F2</textcolor><label>$INFO[Window.Property(weather.day5.high)]</label></control>
-                        <control type="label"><left>0</left><top>160</top><width>221</width><height>36</height><align>center</align><font>font27</font><textcolor>FFB8B8B8</textcolor><label>$INFO[Window.Property(weather.day5.low)]</label></control>
-                        <control type="label"><left>0</left><top>198</top><width>221</width><height>30</height><align>center</align><font>font12</font><textcolor>FF7FB2E5</textcolor><label>$INFO[Window.Property(weather.day5.rain)]</label></control>
-                    </control>
-                </control>
-
-                <!-- the app: scan from the couch. A card of its own when
-                     there's room, else a carousel slide. The movies to watch
-                     (below) take its place while there are any. -->
-                <control type="group">
-                    <width>570</width><height>304</height>
-                    <visible>!String.IsEmpty(Window.Property(app.image)) + String.IsEmpty(Window.Property(watchlist.n)) + [[String.IsEmpty(Window.Property(board.message)) + [[String.IsEqual(Window.Property(board.cards),1) + [!Player.HasAudio | String.IsEqual(Window.Property(slide),app)]] | String.IsEqual(Window.Property(board.cards),0)]] | [!String.IsEmpty(Window.Property(board.message)) + String.IsEqual(Window.Property(board.cards),0) + !Player.HasAudio]]</visible>
-                    <animation effect="fade" time="400">Visible</animation>
-                    <control type="image"><left>0</left><top>0</top><width>570</width><height>304</height><texture border="24" colordiffuse="14FFFFFF">card.png</texture></control>
-                    <!-- 198 px = 33 modules x 6: drawn at its own size, never scaled -->
-                    <control type="image">
-                        <left>32</left><top>53</top><width>198</width><height>198</height>
-                        <texture background="true">$INFO[Window.Property(app.image)]</texture>
-                    </control>
-                    <control type="label">
-                        <left>262</left><top>62</top><width>276</width><height>90</height>
-                        <aligny>top</aligny><wrapmultiline>true</wrapmultiline>
-                        <font>font37</font><textcolor>FFF2F2F2</textcolor>
-                        <label>[B]$INFO[Window.Property(app.title)][/B]</label>
-                    </control>
-                    <control type="textbox">
-                        <left>262</left><top>156</top><width>276</width><height>96</height>
-                        <font>font27</font><textcolor>FF8A8A8A</textcolor>
-                        <label>$INFO[Window.Property(app.subtitle)]</label>
-                    </control>
-                </control>
-
                 <!-- the movies to watch that are in Plex (the phone's
-                     Reminders list, matched by couchd): the app card's slot
-                     and rules, while there are any. One film at a time,
+                     Reminders list, matched by couchd), while there are any:
+                     a slot of its own, else a carousel slide. One film at a time,
                      the next every WATCH_SECONDS (dashboard.py copies
                      watchlist.item<N>.* to watchlist.*). Poster 2:3,
                      171 x 256 (couchd sends 200 x 300: within the limit). -->
                 <control type="group">
                     <width>570</width><height>304</height>
-                    <visible>!String.IsEmpty(Window.Property(watchlist.n)) + [[String.IsEmpty(Window.Property(board.message)) + [[String.IsEqual(Window.Property(board.cards),1) + [!Player.HasAudio | String.IsEqual(Window.Property(slide),app)]] | String.IsEqual(Window.Property(board.cards),0)]] | [!String.IsEmpty(Window.Property(board.message)) + String.IsEqual(Window.Property(board.cards),0) + !Player.HasAudio]]</visible>
+                    <visible>!String.IsEmpty(Window.Property(watchlist.n)) + [[String.IsEmpty(Window.Property(board.message)) + [[String.IsEqual(Window.Property(board.cards),1) + [!Player.HasAudio | String.IsEqual(Window.Property(slide),watch)]] | String.IsEqual(Window.Property(board.cards),0)]] | [!String.IsEmpty(Window.Property(board.message)) + String.IsEqual(Window.Property(board.cards),0) + !Player.HasAudio]]</visible>
                     <animation effect="fade" time="400">Visible</animation>
                     <control type="image"><left>0</left><top>0</top><width>570</width><height>304</height><texture border="24" colordiffuse="14FFFFFF">card.png</texture></control>
                     <control type="image">

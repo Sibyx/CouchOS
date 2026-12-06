@@ -30,6 +30,9 @@ struct PlexItem: Decodable, Identifiable, Hashable {
     var resolution: String?
     var cast: [String]?
     var children: [PlexItem]?
+    /// An episode's season (a season's show); an episode's show.
+    var parent: String?
+    var grandparent: String?
     /// A show's or season's episode to play: the one in progress, else the
     /// first unwatched (couchd works it out from the index).
     var upNext: [PlexItem]?

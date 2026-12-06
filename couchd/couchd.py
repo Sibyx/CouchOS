@@ -13,7 +13,8 @@ Runs as a systemd --user service of the media user, next to Kodi.
     while a client is connected: couchd then makes Kodi play the stream and
     wakes the TV, and stops it when the client leaves.
 * HDMI-CEC: through Kodi while it runs (it owns /dev/cec0), else cec-ctl.
-* Bluetooth speakers (bluetoothctl) and volume (wpctl).
+* Bluetooth speakers (bluetoothctl), volume (wpctl) and night mode
+  (nightmode.py: louder dialogue, evened-out levels).
 * Plex catalog for the phone (plexcatalog.py: an index of the libraries on the
   Pi, kept current in the background, and an artwork cache), browsed with
   PM4K's own sign-in (the token stays here); "play this on the TV" is handed
@@ -45,6 +46,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import nightmode
 from plexcatalog import Catalog, PlexClient, PlexError
 from watchlist import Watchlist
 
@@ -116,6 +118,17 @@ def run(*argv: str, timeout: float = 15) -> subprocess.CompletedProcess:
 
 def unit_active(unit: str) -> bool:
     return run("systemctl", "--user", "is-active", "--quiet", unit).returncode == 0
+
+
+def kodi_uptime() -> float | None:
+    """Seconds since kodi.service last became active (systemd's monotonic
+    clock is CLOCK_MONOTONIC, as time.monotonic() is), None if unknown."""
+    result = run("systemctl", "--user", "show", "kodi.service", "--property=ActiveEnterTimestampMonotonic", "--value")
+    try:
+        since = int(result.stdout.strip()) / 1e6
+    except ValueError:
+        return None
+    return time.monotonic() - since if since else None
 
 
 def unit_action(action: str, unit: str) -> None:
@@ -561,14 +574,20 @@ def audio_status() -> dict:
     match = re.search(r"Volume:\s*([\d.]+)", out)
     sink = run("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@").stdout
     name = re.search(r'node\.description = "([^"]+)"', sink)
+    night = nightmode.status()
     return {
         "volume": round(float(match.group(1)) * 100) if match else None,
         "muted": "[MUTED]" in out,
         "sink": name.group(1) if name else None,
+        # Night mode is chosen; night_active: CouchOS Cinema is up and has it.
+        "night": night["night"],
+        "night_active": night["active"],
     }
 
 
 def audio_set(body: dict) -> dict:
+    if "night" in body:
+        nightmode.set_night(bool(body["night"]))
     if "volume" in body:
         volume = max(0, min(150, int(body["volume"])))
         run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{volume}%")
@@ -971,11 +990,42 @@ class Services:
 
 class PlexOnTV:
     """Hand Plex items to PM4K, which plays them on the TV. Transcoding,
-    resume and watched state stay PM4K's."""
+    resume and watched state stay PM4K's.
+
+    Only one thing starts PM4K at a time. On 2026-12-04 three did within
+    50 s of a Kodi start (its kiosk mode, this class opening an item before
+    PM4K was up, the phone's Home button), and two PM4Ks then ran all day,
+    both answering every open. So:
+
+    - requests are handled one at a time (`_lock`), and the same item asked
+      for again within DUPLICATE_SECONDS (a second tap while the Pi loads) is
+      answered without sending it twice;
+    - while PM4K is starting (its `started` / `waiting_for_start` flags, or
+      Kodi started less than LAUNCH_GRACE ago: kiosk mode starts it) nothing
+      is launched; we wait for it;
+    - at most one waiter thread exists; it opens only the newest item asked
+      for while PM4K was starting;
+    - this class launches PM4K at most once per LAUNCH_COOLDOWN.
+
+    PM4K's own single-instance lock is fixed too (pm4k-patches/0003); this
+    is the caller's half.
+    """
+
+    LAUNCH_GRACE = 120.0  # s after Kodi starts during which kiosk mode owns the start
+    LAUNCH_COOLDOWN = 120.0  # s between two launches from here
+    START_WAIT = 120.0  # s to wait for PM4K to come up (~40 s on a throttled Pi 3)
+    HOOK_DELAY = 3.0  # "running" is set before the home window hooks the open signal
+    DUPLICATE_SECONDS = 4.0
+    PROPS = {flag: f"Window(10000).Property(script.plex.{flag})" for flag in ("running", "started", "waiting_for_start")}
 
     def __init__(self, airplay: AirPlay, catalog: Catalog | None):
         self.airplay = airplay
         self.catalog = catalog
+        self._lock = threading.Lock()
+        self._pending: tuple[str, bool, bool] | None = None  # newest open waiting for PM4K
+        self._waiter: threading.Thread | None = None
+        self._launched_at = float("-inf")
+        self._last: tuple[tuple[str, bool, bool] | None, float] = (None, 0.0)
 
     def play(self, key: str, play: bool = True, from_start: bool = False, replace: bool = False) -> dict:
         """Hand the item to PM4K on the TV (its home window opens it, see
@@ -983,42 +1033,109 @@ class PlexOnTV:
 
         Refuses while AirPlay is on screen unless `replace`: PM4K's playback
         would stop the stream and inputstream.airplay then stops the sender.
-        If PM4K isn't running it is started first; that takes several seconds,
-        so the open is sent from a background thread and the reply says
-        `starting`.
+        A video already playing is stopped by PM4K before the new one opens.
+        If PM4K isn't up yet the reply says `starting` and the item opens once
+        it is (only the newest one asked for in the meantime).
         """
         if not key.isdigit():
             raise ApiError(HTTPStatus.BAD_REQUEST, "key must be a number")
         # Continue Watching changes as soon as it plays.
         if self.catalog:
             self.catalog.invalidate_hubs()
+        request = (key, bool(play), bool(from_start))
         try:
-            if not replace and self.airplay.on_screen():
-                raise ApiError(HTTPStatus.CONFLICT, "The TV is showing AirPlay. Stop it first, then play again.")
-            if self._pm4k_running():
-                self._notify_open(key, play, from_start)
-                return {"ok": True, "starting": False}
+            with self._lock:
+                last, at = self._last
+                if request == last and time.monotonic() - at < self.DUPLICATE_SECONDS:
+                    log.info("Plex: %s asked for again within %.0f s; sent once", key, self.DUPLICATE_SECONDS)
+                    return {"ok": True, "starting": self._waiting(), "duplicate": True}
+                if not replace and self.airplay.on_screen():
+                    raise ApiError(HTTPStatus.CONFLICT, "The TV is showing AirPlay. Stop it first, then play again.")
+                self._last = (request, time.monotonic())
+                state = self._pm4k_state()
+                if state == "running" and not self._waiting():
+                    self._notify_open(*request)
+                    return {"ok": True, "starting": False}
+                self._pending = request
+                self._ensure_waiter()
+                return {"ok": True, "starting": True}
         except OSError as exc:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, f"Kodi is not reachable: {exc}") from exc
-        threading.Thread(target=self._start_then_open, args=(key, play, from_start), name="plex-open", daemon=True).start()
-        return {"ok": True, "starting": True}
 
-    def _start_then_open(self, key: str, play: bool, from_start: bool) -> None:
+    def home(self) -> dict:
+        """Plex's home on the TV (the phone's Home button). PM4K running: its
+        own RESTORE notification brings its window back at once (no add-on
+        start, which is a new Python interpreter: seconds on a Pi 3). Not
+        running: start it, once."""
         try:
-            log.info("Plex: starting PM4K before opening %s", key)
-            kodi_rpc("Addons.ExecuteAddon", {"addonid": PM4K_ID})
-            deadline = time.monotonic() + 30
-            while not self._pm4k_running():
+            with self._lock:
+                if self._pm4k_state() == "running":
+                    self._wake_gui()
+                    kodi_rpc("JSONRPC.NotifyAll", {"sender": PM4K_ID, "message": "RESTORE"})
+                    return {"ok": True, "starting": False}
+                self._ensure_waiter()
+                return {"ok": True, "starting": True}
+        except OSError as exc:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, f"Kodi is not reachable: {exc}") from exc
+
+    # -- starting PM4K (callers hold _lock)
+
+    def _waiting(self) -> bool:
+        return self._waiter is not None and self._waiter.is_alive()
+
+    def _ensure_waiter(self) -> None:
+        if self._waiting():
+            return  # it will open the newest pending item
+        self._waiter = threading.Thread(target=self._wait_then_open, name="plex-start", daemon=True)
+        self._waiter.start()
+
+    def _maybe_launch(self, state: str) -> None:
+        """Start PM4K, unless something already is (kiosk mode after a Kodi
+        start, or this class within LAUNCH_COOLDOWN)."""
+        if state != "stopped":
+            return
+        now = time.monotonic()
+        kodi_age = kodi_uptime()
+        if kodi_age is not None and kodi_age < self.LAUNCH_GRACE:
+            return  # kiosk mode is about to start it
+        if now - self._launched_at < self.LAUNCH_COOLDOWN:
+            return
+        self._launched_at = now
+        log.info("Plex: starting PM4K")
+        kodi_rpc("Addons.ExecuteAddon", {"addonid": PM4K_ID})
+
+    def _wait_then_open(self) -> None:
+        """The one waiter. It ends (sets _waiter to None) under the lock, so
+        a request either sees it waiting and leaves its item in _pending, or
+        sees it gone and handles the item itself: none is lost between."""
+        deadline = time.monotonic() + self.START_WAIT
+        try:
+            while True:
+                with self._lock:
+                    state = self._pm4k_state()
+                    if state != "running":
+                        self._maybe_launch(state)
+                if state == "running":
+                    break
                 if time.monotonic() > deadline:
-                    log.warning("Plex: PM4K did not start within 30 s; %s not opened", key)
+                    log.warning("Plex: PM4K did not start within %.0f s", self.START_WAIT)
+                    with self._lock:
+                        self._pending = None
+                        self._waiter = None
                     return
                 time.sleep(1)
-            # "running" is set before the home window exists and hooks the
-            # open signal; a notification before that is dropped by PM4K.
-            time.sleep(3)
-            self._notify_open(key, play, from_start)
+            time.sleep(self.HOOK_DELAY)
+            with self._lock:
+                pending, self._pending = self._pending, None
+                self._waiter = None
+                if pending:
+                    log.info("Plex: PM4K is up; opening %s", pending[0])
+                    self._notify_open(*pending)
         except (OSError, ApiError) as exc:
-            log.warning("Plex: could not open %s: %s", key, exc)
+            log.warning("Plex: could not start PM4K or open the item: %s", exc)
+            with self._lock:
+                self._pending = None
+                self._waiter = None
 
     @staticmethod
     def _wake_gui() -> None:
@@ -1049,11 +1166,15 @@ class PlexOnTV:
             "data": {"key": key, "play": bool(play), "from_start": bool(from_start)},
         })
 
-    @staticmethod
-    def _pm4k_running() -> bool:
-        label = "Window(10000).Property(script.plex.running)"
-        values = kodi_rpc("XBMC.GetInfoLabels", {"labels": [label]}, timeout=3) or {}
-        return bool(values.get(label))
+    @classmethod
+    def _pm4k_state(cls) -> str:
+        """running (its windows are up), starting (past its single-instance
+        lock, or in kiosk mode's start delay) or stopped."""
+        values = kodi_rpc("XBMC.GetInfoLabels", {"labels": list(cls.PROPS.values())}, timeout=3) or {}
+        flags = {flag for flag, label in cls.PROPS.items() if values.get(label)}
+        if "running" in flags:
+            return "running"
+        return "starting" if flags else "stopped"
 
 
 class Dashboard:
@@ -1408,7 +1529,7 @@ class App:
         parts = [p for p in path.split("/") if p][1:]  # drop "api"
         query = query or {}
         catalog = self.catalog
-        if catalog is None and parts[:1] in (["plex"], ["catalog"]) and parts != ["plex", "play"]:
+        if catalog is None and parts[:1] in (["plex"], ["catalog"]) and parts not in (["plex", "play"], ["plex", "home"]):
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, self.catalog_error or "Plex catalog unavailable")
         match (method, parts):
             # -- Plex catalog (served from the index on the Pi)
@@ -1468,6 +1589,8 @@ class App:
                                         bool(body.get("from_start", False)), bool(body.get("replace", False)))
                 self.changed()
                 return result
+            case ("POST", ["plex", "home"]):
+                return self.plex.home()
             # -- the TV dashboard (Kodi's screensaver; data from dashd)
             case ("GET" | "POST", ["dashboard"]):
                 try:

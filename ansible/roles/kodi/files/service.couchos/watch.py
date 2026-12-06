@@ -222,6 +222,13 @@ class Host:
         self.hold_until = 0.0  # the catalog takes over: don't bring the dashboard back
         if self.catalog is None:
             return
+        if xbmc.Player().isPlayingVideo():
+            # The keymap leaves blue alone in full-screen video, but PM4K's
+            # player and seek bar are their own windows, so blue reaches here
+            # mid-film. Opening the catalog over PM4K's player window closes
+            # it, and PM4K stops the video when that window closes.
+            log("catalog asked for during a video: ignored")
+            return
         if self.catalog_open and self.session.on_top():
             self.session.to_search()
             return

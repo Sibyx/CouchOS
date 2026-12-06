@@ -39,8 +39,9 @@ A minimal media appliance for a **Raspberry Pi 3B+** driving a Samsung TV over H
 - **Plex** on the TV: Kodi 21 (GBM, hardware H.264) + [PM4K](https://github.com/pannal/plex-for-kodi) in its kiosk mode, so the TV boots straight into Plex
 - **AirPlay** from iPhone/Mac: [UxPlay](https://github.com/FDH2/UxPlay) 1.73.7 receives, Kodi plays it on top of Plex. No modes: start mirroring and the TV wakes and shows it; stop and Plex is back immediately
 - **TV remote** works via HDMI-CEC; phone control via the iOS app (`repos/couchos-app`), the Kodi app, or the JSON API; `http://beelzebub-tv.local/` is an info dashboard
-- **Dashboard** when the TV is idle: clock, weather for Bratislava Staré Mesto, and a new frog every day (Kodi screensaver + `dashd`, see [`dashd/README.md`](dashd/README.md))
+- **Dashboard** when the TV is idle: clock, weather for Bratislava Staré Mesto (today on the left, the next days as one card in the bottom row), the message and to-do list from the app, the movies to watch, and a new frog every day (Kodi screensaver + `dashd`, see [`dashd/README.md`](dashd/README.md))
 - **Bluetooth speaker** (e.g. JBL) via PipeWire
+- **5.1 on a stereo TV**: Kodi plays into *CouchOS Cinema*, a PipeWire filter (`ansible/roles/audio/files/couchos-cinema.conf`) that mixes 5.1 down to two speakers. **Night mode** (app: More → Sound) turns the dialogue up and evens out quiet and loud (compressor + limiter), switched instantly at runtime by `couchd/nightmode.py`
 - **1 TB HDD** at `/srv/media` for local photos, music and videos
 
 ## Architecture
@@ -107,6 +108,7 @@ Home naming convention: flat mDNS names `beelzebub-<device>.local`. Single-label
 cd ansible
 ansible-playbook site.yml -e ansible_host=192.168.1.68   # first run: renames couchos -> beelzebub-tv
 ansible-playbook site.yml                                  # afterwards: via beelzebub-tv.local
+ansible-playbook site.yml --tags kodi,couchd,dashd         # only some roles (each role is tagged with its name)
 ```
 
 HDD (first time only, **erases the disk**):
@@ -142,7 +144,9 @@ GET  /api/watchlist   POST /api/watchlist {"items": [{"id", "title", "notes", "u
 POST /api/kodi/input  {"action": "up|down|left|right|select|back|home|info|menu|playpause|stop|forward|rewind"}
 POST /api/kodi/text   {"text": "...", "done": true}   types into the TV's on-screen keyboard
 POST /api/kodi/restart
-GET  /api/audio       POST /api/audio {"volume": 0-150} | {"delta": ±n} | {"mute": bool}
+GET  /api/audio       POST /api/audio {"volume": 0-150} | {"delta": ±n} | {"mute": bool} | {"night": bool}
+                      night: night mode (louder dialogue, quiet and loud evened out);
+                      night_active: the CouchOS Cinema filter is up and has it
 GET  /api/bluetooth   POST /api/bluetooth/scan
 POST /api/bluetooth/{pair|connect|disconnect|remove}  {"mac": "AA:BB:..."}
 POST /api/system/{reboot|poweroff}
@@ -171,7 +175,11 @@ POST /api/catalog/art/clear           POST /api/catalog/reset (rebuild the index
 POST /api/plex/play   {"key": "12345", "play": true, "from_start": false, "replace": false}
                       Plex on the TV opens/plays it. 409 while AirPlay is on screen unless "replace"
                       (playing over it makes inputstream.airplay stop the sender). {"starting": true}
-                      means PM4K was not running: couchd starts it and opens the item in the background.
+                      means PM4K was not up yet: couchd waits for it (starting it only if nothing
+                      else is) and then opens the newest item asked for. A video already playing is
+                      stopped first; the same item again within 4 s is sent once ({"duplicate": true})
+POST /api/plex/home                   Plex's home on the TV (the app's Home button): PM4K's own RESTORE
+                                      notification, or one start of PM4K when it isn't running
 ```
 
 ### The TV on a schedule
@@ -236,6 +244,7 @@ The app's Browse tab shows the Plex catalog. **Play** makes Plex on the TV (PM4K
 - **Artwork** is cached on the Pi (`~/.cache/couchd/art`, `couchd_art_cache_mb`, least recently used dropped first) in a few fixed sizes, so the phone's requests land on the same files; the phone caches it too (HTTP caching).
 - **Controls** in the app: the drive button on Browse opens the index (state, progress, contents, artwork cache; per library: in the index or not, keep artwork, check, full sync; rebuild). Every movie, show, season and episode has a long-press menu (and ⋯ on its screen) to refresh it from Plex or save or remove its artwork, for it and everything under it.
 - Play: couchd sends Kodi `JSONRPC.NotifyAll {"sender": "couchos", "message": "open", "data": {"key": ...}}` (and starts PM4K first if it isn't running). `ansible/roles/kodi/files/pm4k-patches/0001-couchos-remote-open.patch` makes PM4K's home window open that item with the same code a click on a home row uses. Transcoding (HEVC), resume, subtitles and watched state stay PM4K's.
+- **One PM4K, always.** Three things can start PM4K: its kiosk mode when Kodi starts, couchd (an item to play while PM4K isn't up), and the app's Home button. On 2026-12-04 all three fired within 50 s of a Kodi start and two copies of PM4K ran side by side all day, both answering every play: the TV sat on a spinner. PM4K's own single-instance lock never worked inside Kodi (POSIX `lockf` locks are per process, and every add-on runs in `kodi.bin`); `0003-couchos-single-instance-restore-replay.patch` uses `flock` instead, ignores a "come to the front" (RESTORE) while PM4K is still starting instead of restarting it, falls back to PM4K's home when its last window (the video player) is gone, stops a playing video before opening a new item, and ignores the same item asked for twice within 5 s. couchd's half: requests one at a time, nothing launched while PM4K is starting or within 2 min of a Kodi start (kiosk mode owns that), at most one launch per 2 min, and one waiter that opens only the newest item. The app's Home button goes through `POST /api/plex/home` instead of starting the add-on.
 - `kodi-addons.py install --patches DIR` applies the patches to a fresh copy of the pinned PM4K commit and installs it only if every patch applies. Its marker records the commit plus a hash of the patches, so changing a patch reinstalls PM4K. When bumping `pm4k_ref`, check the patch still applies: `patch -p1 --dry-run`.
 
 ### The catalog on the TV

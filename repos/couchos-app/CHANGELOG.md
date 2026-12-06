@@ -32,15 +32,17 @@ All notable changes to the CouchOS iOS app.
 - Siri and Shortcuts actions: Show Dashboard on TV, Turn TV On or Off, Set Dashboard Mode (e.g. "Good night"), and Sync Reminders to TV. They also work in Shortcuts automations. (build 6)
 - Dashboard → Movies to watch: pick a shared Reminders list of films (a link in each one's notes); the ones in your Plex library show on the TV with poster, director and ratings. Each entry says whether it was found; swipe to mark one watched. (build 7)
 - Sync Movies to TV action for Siri and Shortcuts, e.g. at the end of an "Add to Movies" share-sheet shortcut. (build 7)
-
-### Changed
-- Open on TV → CouchOS search opens at once: the TV keeps the catalog ready instead of starting it. (build 4)
-- Dashboard messages no longer have a "From" field; the TV shows the message as a banner across the top of its dashboard. (build 4)
-- The dashboard message note now matches the TV, where the message shows as a large yellow card in the bottom row. (build 5)
+- An episode's screen has buttons to its show and its season (a season's, to its show), so Continue Watching no longer leaves you stuck on one episode. (build 8)
+- Settings → Sound: Night mode for 5.1 shows on the TV's speakers — louder dialogue, explosions held back. Switches instantly, even mid-episode. (build 9)
 
 ### Changed
 - Bundle identifier is `dev.dubec.couchos`. (build 1)
 - No built-in default box address: until a box is found, the app says it is looking. (build 1)
+- Open on TV → CouchOS search opens at once: the TV keeps the catalog ready instead of starting it. (build 4)
+- Dashboard messages no longer have a "From" field; the TV shows the message as a banner across the top of its dashboard. (build 4)
+- The dashboard message note now matches the TV, where the message shows as a large yellow card in the bottom row. (build 5)
 
 ### Fixed
-- Errors now show wherever you are: on either tab, and in the settings sheet (before, only on Remote). (build 1)- Browse no longer shows a spinner forever when no box has been found; it loads as soon as one is. (build 1)
+- Errors now show wherever you are: on either tab, and in the settings sheet (before, only on Remote). (build 1)
+- Browse no longer shows a spinner forever when no box has been found; it loads as soon as one is. (build 1)
+- Home (Plex) on the Remote tab responds at once and works after watching something; it no longer starts a second copy of Plex on the TV. (build 8)

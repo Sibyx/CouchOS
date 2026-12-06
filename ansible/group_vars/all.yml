@@ -59,6 +59,18 @@ kodi_settings:
   videoplayer.useprimedecoder: true
   videoplayer.useprimerenderer: 0
   videoscreen.limitguisize: 3
+  # Sound: the TV has two speakers. Kodi sends 5.1 to CouchOS Cinema (a
+  # PipeWire filter, roles/audio), which mixes it down to stereo and has the
+  # night mode (louder dialogue, quiet and loud evened out; couchd's
+  # POST /api/audio {"night": true}). Stereo sources stay stereo
+  # (stereoupmix off). No passthrough: the TV can't decode DTS.
+  # The kodi role applies audiooutput.* only while nothing plays.
+  # Back to Kodi's own downmix: "PULSE:Default|Default Output Device
+  # (PULSEAUDIO)" and channels 1 (2.0).
+  audiooutput.audiodevice: "PULSE:couchos_cinema|CouchOS Cinema"
+  audiooutput.channels: 8          # 5.1
+  audiooutput.stereoupmix: false
+  audiooutput.passthrough: false
   # Idle: the dashboard (dashboard_enabled), else black. Both cost almost
   # nothing: "dim" would keep rendering the whole GUI underneath, the
   # dashboard redraws only its clock once a minute. Minutes.
@@ -127,8 +139,8 @@ uxplay_args: >-
 # --- TV dashboard (dashd + screensaver.couchos.dashboard) ----------------------
 # The idle screen: clock, today's weather with the duck dressed for it, the
 # message and TODO list from the app, the frog of the day, and a card that
-# shows what is playing (AirPlay music, Plex music) or else rotates the next
-# days and the app's QR code. AirPlay music opens it by itself.
+# shows what is playing (AirPlay music, Plex music), the next days and the
+# movies to watch. AirPlay music opens it by itself.
 # dashd/build.sh builds the binary (the playbook refuses a build older than
 # dashd/src). The Kodi add-on finds dashd's port in its config file.
 dashboard_enabled: true
@@ -140,7 +152,7 @@ dashd_version: 0.6.0
 dashd_dist: "{{ playbook_dir }}/../dashd/dist/dashd-{{ dashd_version }}-trixie-arm64"
 dashd_port: 8766
 # Widgets: {id, kind, params}. The TV skin binds these ids (clock, weather,
-# frog, board, app); every param is documented in dashd/README.md.
+# frog, board, watchlist, mode); every param is documented in dashd/README.md.
 dashd_widgets:
   - {id: clock, kind: clock, params: {timezone: Europe/Bratislava}}
   - id: weather
@@ -165,12 +177,9 @@ dashd_widgets:
   - id: board
     kind: board
     params: {rows: 6, keep_done_hours: 12, message_hours: 0}
-  - id: app
-    kind: qr
-    params: {url: "{{ app_build_url }}", title: "CouchOS app", subtitle: "Scan to join the beta"}
   # The movies to watch that are in Plex: a shared Reminders list on the
-  # phone (the app sends it), matched by couchd, pushed here. Its card takes
-  # the app card's place while there are any. The TV skin binds the id.
+  # phone (the app sends it), matched by couchd, pushed here. A card of its
+  # own while there are any. The TV skin binds the id.
   - {id: watchlist, kind: watchlist}
   # Time of day (the TV skin reads it by the id "mode"). Modes: day (all),
   # evening (dimmed 20 %, a little warmer), night (only the time, dimmed
@@ -215,8 +224,7 @@ couchd_art_cache_mb: 16384
 couchd_disk_reserve_mb: 2048
 # systemd journal cap on the SD card.
 journal_max_use: 200M
-# The app's TestFlight public invite: the web page links it and the TV
-# dashboard shows it as a QR code (widget "app"). Empty hides both.
+# The app's TestFlight public invite: the web page links it. Empty hides it.
 app_build_url: "https://testflight.apple.com/join/Ur8dT4mb"
 # The Plex server's public URL. Set it in the gitignored
 # group_vars/couchos/local.yml (it overrides this file), e.g.

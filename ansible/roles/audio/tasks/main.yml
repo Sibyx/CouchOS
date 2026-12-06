@@ -9,6 +9,7 @@
       - wireplumber
       - libspa-0.2-bluetooth
       - pulseaudio-utils
+      - swh-plugins      # the CouchOS Cinema compressor and limiter
     state: present
     install_recommends: false
 
@@ -32,6 +33,22 @@
       }
   notify: Restart wireplumber
 
+# Debian enables PipeWire for every user. Then each SSH login (Ansible makes
+# dozens) started its own PipeWire, WirePlumber and filter chain, 30-130 %
+# CPU each, beside the TV's audio: crackling during a deploy. Only the
+# media user runs them (enabled for it below).
+- name: No PipeWire for other users
+  ansible.builtin.file:
+    path: "/etc/systemd/user/{{ item }}"
+    state: absent
+  loop:
+    - sockets.target.wants/pipewire.socket
+    - sockets.target.wants/pipewire-pulse.socket
+    - default.target.wants/pipewire.service
+    - default.target.wants/pipewire-pulse.service
+    - default.target.wants/filter-chain.service
+    - pipewire.service.wants/wireplumber.service
+
 - name: Start PipeWire for the media user
   become_user: "{{ tv_user }}"
   environment: "{{ tv_env }}"
@@ -41,3 +58,51 @@
     enabled: true
     state: started
   loop: [pipewire.socket, pipewire-pulse.socket, wireplumber.service]
+
+# CouchOS Cinema: Kodi's 5.1 mixed down for the TV's two speakers, with a
+# night mode (couchd/nightmode.py, POST /api/audio {"night": true}).
+- name: CouchOS Cinema filter-chain sink
+  ansible.builtin.copy:
+    src: couchos-cinema.conf
+    dest: "{{ tv_home }}/.config/pipewire/filter-chain.conf.d/couchos-cinema.conf"
+    owner: "{{ tv_user }}"
+    group: "{{ tv_user }}"
+    mode: "0644"
+  notify: Restart filter-chain
+
+# A stereo stream into the 5.1 sink stays on FL/FR: no made-up centre or
+# surrounds that the downmix would then fold back in.
+- name: No upmixing of stereo streams
+  ansible.builtin.copy:
+    dest: "{{ tv_home }}/.config/pipewire/pipewire-pulse.conf.d/60-couchos.conf"
+    owner: "{{ tv_user }}"
+    group: "{{ tv_user }}"
+    mode: "0644"
+    content: |
+      stream.properties = {
+        channelmix.upmix = false
+      }
+  notify: Restart pipewire-pulse
+
+# The filter starts with the config's controls (night mode off); put the
+# saved choice back. "-": nightmode.py comes with couchd, a later role.
+- name: Night mode survives filter-chain restarts
+  ansible.builtin.copy:
+    dest: "{{ tv_home }}/.config/systemd/user/filter-chain.service.d/couchos.conf"
+    owner: "{{ tv_user }}"
+    group: "{{ tv_user }}"
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStartPost=-/usr/bin/python3 -I /opt/couchos/couchd/nightmode.py apply
+  notify: Restart filter-chain
+
+- name: Start the filter chain
+  become_user: "{{ tv_user }}"
+  environment: "{{ tv_env }}"
+  ansible.builtin.systemd_service:
+    name: filter-chain.service
+    scope: user
+    daemon_reload: true
+    enabled: true
+    state: started

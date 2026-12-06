@@ -1,0 +1,146 @@
+From 3e61cfb00feafbb614e8dde100872355d87d91cf Mon Sep 17 00:00:00 2001
+From: CouchOS <couchos@localhost>
+Date: Sat, 5 Dec 2026 21:32:56 +0100
+Subject: [PATCH] CouchOS: one PM4K, a Home button that works, a play over a
+ play.
+
+Seen 2026-12-04 on the Pi 3: three launchers (the kiosk service, couchd
+opening an item before PM4K was up, the phone's Home button) started PM4K
+within 50 s, and two copies kept running all day, each answering every
+notification (two "remote open" handlers, two home windows).
+
+- tendo_singleton: flock instead of lockf. Every Kodi add-on runs in the
+  one kodi.bin process and POSIX record locks are per process, so the
+  "single instance" lock never stopped a second PM4K in the same Kodi.
+  The lock file is no longer deleted on exit (a fresh file let a second
+  instance lock while the first still held the old one).
+- RESTORE (the Home button, any second start of the add-on): while PM4K is
+  still starting it is ignored instead of restarting PM4K, which killed the
+  start in progress. When the last window is gone (PM4K's video player
+  after playback: "Unable to locate window with id 3020", Home did nothing)
+  it goes to PM4K's home window.
+- remote open: a video playing is stopped first (Kodi refused the new
+  item's windows over the player's seek bar and nothing started); the same
+  item asked for again within 5 s (a second tap while a Pi 3 loads) is
+  ignored.
+
+diff --git a/lib/_included_packages/tendo_singleton.py b/lib/_included_packages/tendo_singleton.py
+index d825b93..b085797 100644
+--- a/lib/_included_packages/tendo_singleton.py
++++ b/lib/_included_packages/tendo_singleton.py
+@@ -64,11 +64,16 @@ class SingleInstance:
+                 print(e.errno)
+                 raise
+         else:  # non Windows
+-            self.fp = open(self.lockfile, "w")
+-            self.fp.flush()
++            # CouchOS: flock, not lockf. Every Kodi add-on runs in the one
++            # kodi.bin process, and POSIX record locks (lockf) are per
++            # process: a second PM4K in the same Kodi took the "lock" too, and
++            # two (three) PM4Ks ran side by side, each answering every event.
++            # flock locks belong to the open file, so they conflict in-process.
++            self.fp = open(self.lockfile, "a")
+             try:
+-                fcntl.lockf(self.fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
++                fcntl.flock(self.fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
+             except IOError:
++                self.fp.close()
+                 logger.warning("Another instance is already running, quitting.")
+                 raise SingleInstanceException()
+         self.initialized = True
+@@ -85,10 +90,10 @@ class SingleInstance:
+                     os.close(self.fd)
+                     os.unlink(self.lockfile)
+             else:
+-                fcntl.lockf(self.fp, fcntl.LOCK_UN)
+-                # os.close(self.fp)
+-                if os.path.isfile(self.lockfile):
+-                    os.unlink(self.lockfile)
++                # CouchOS: the file stays. Unlinking it let the next instance
++                # lock a fresh file while a slow one still held the old one.
++                fcntl.flock(self.fp, fcntl.LOCK_UN)
++                self.fp.close()
+         except Exception as e:
+             if logger:
+                 logger.warning(e)
+diff --git a/lib/monitor.py b/lib/monitor.py
+index 5e518a9..7cd72a4 100644
+--- a/lib/monitor.py
++++ b/lib/monitor.py
+@@ -101,21 +101,33 @@ class UtilityMonitor(xbmc.Monitor, signalsmixin.SignalsMixin):
+                     xbmc.executebuiltin('StopScript(script.plexmod)')
+                     xbmc.executebuiltin('RunScript(script.plexmod)')
+ 
+-            if not kodigui.BaseFunctions.lastWinID:
+-                LOG("No lastWinID, restarting")
+-                exit_mainloop()
+-                return
+-            if kodigui.BaseFunctions.lastWinID > 13000:
+-                from lib.util import reInitAddon
+-                LOG("Trying to re-activate addon via window ID: {}".format(kodigui.BaseFunctions.lastWinID))
+-                reInitAddon()
+-                _setGlobalProperty('is_active', '1')
+-                xbmc.executebuiltin('ReplaceWindow({0})'.format(kodigui.BaseFunctions.lastWinID))
++            # CouchOS: the phone's Home button sends this. While PM4K is still
++            # starting (no window yet, or only the background, 13000) a restart
++            # here killed the start in progress and left a second PM4K behind
++            # (2026-12-04): let the start finish instead.
++            last = kodigui.BaseFunctions.lastWinID
++            if not last or last <= 13000:
++                LOG("CouchOS: RESTORE while starting (last window {}); ignored".format(last))
+                 return
+-            else:
+-                LOG("LastWinID was: %s, restarting" % kodigui.BaseFunctions.lastWinID)
++            # The last window may be gone (PM4K's video player after playback:
++            # "Unable to locate window with id 3020"): then go to its home.
++            target = last
++            try:
++                from kodi_six import xbmcgui
++                xbmcgui.Window(target)
++            except Exception:
++                home = getattr(windowutils, 'HOME', None)
++                target = getattr(home, '_winID', None) if home else None
++                LOG("CouchOS: last window {} is gone; home window: {}".format(last, target))
++            if not target:
+                 exit_mainloop()
+                 return
++            from lib.util import reInitAddon
++            LOG("Trying to re-activate addon via window ID: {}".format(target))
++            reInitAddon()
++            _setGlobalProperty('is_active', '1')
++            xbmc.executebuiltin('ReplaceWindow({0})'.format(target))
++            return
+ 
+         elif sender == "xbmc" and method == "System.OnSleep":
+             self.device_sleeping = True
+diff --git a/lib/windows/home.py b/lib/windows/home.py
+index 87f4025..5b33c0d 100644
+--- a/lib/windows/home.py
++++ b/lib/windows/home.py
+@@ -2918,7 +2918,26 @@ class HomeWindow(kodigui.BaseWindow, util.CronReceiver, CommonMixin, SpoilersMix
+         their screen. The item opens on top of whatever window is showing."""
+         if self._shuttingDown or self._restarting:
+             return
++        # A second tap while the first is still loading (seconds on a Pi 3)
++        # would open the item twice, one over the other.
++        request, now = (key, play, from_start), time.time()
++        last, at = getattr(self, '_couchosLastOpen', (None, 0.0))
++        if request == last and now - at < 5:
++            util.LOG("CouchOS: remote open {0} again within {1:.1f} s; ignored", key, now - at)
++            return
++        self._couchosLastOpen = (request, now)
+         util.LOG("CouchOS: remote open {0} (play={1}, from_start={2})", key, play, from_start)
++        # Over a playing video Kodi refuses the new item's windows ("Activate
++        # of window refused because there are active modal dialogs": the
++        # player's seek bar), and the item never starts (2026-12-04). Stop it
++        # first, the way PM4K stops one itself (the resume point is saved).
++        if play and player.PLAYER.isPlayingVideo():
++            util.LOG("CouchOS: stopping the current video first")
++            player.PLAYER.stopAndWait()
++            deadline = time.time() + 5
++            while (not player.PLAYER.isPlayingAudio() and time.time() < deadline
++                   and xbmc.getCondVisibility('System.HasActiveModalDialog')):
++                util.MONITOR.waitForAbort(0.1)
+         try:
+             extra = {'start_over': True} if from_start else {}
+             if play:

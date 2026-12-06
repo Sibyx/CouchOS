@@ -259,7 +259,24 @@
   register: pm4k_enable
   changed_when: (pm4k_enable.stdout | from_json).changed
 
+# A changed audio output reopens Kodi's audio engine. During playback that
+# failed for good on 2026-12-06 (crackling, then silence until Kodi
+# restarted), so audiooutput.* waits for a run while nothing plays.
+- name: Is anything playing
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ kodi_webserver_port }}/jsonrpc"
+    method: POST
+    body_format: json
+    body: {jsonrpc: "2.0", id: 1, method: Player.GetActivePlayers}
+  register: kodi_players
+
+- name: Audio settings wait while something plays
+  when: kodi_players.json.result | length > 0
+  ansible.builtin.debug:
+    msg: "Something plays: audiooutput.* not applied. Run the kodi role again when it stops."
+
 - name: Picture quality settings
+  when: not (item.key.startswith('audiooutput.') and kodi_players.json.result | length > 0)
   ansible.builtin.uri:
     url: "http://127.0.0.1:{{ kodi_webserver_port }}/jsonrpc"
     method: POST
@@ -294,9 +311,13 @@
       {{ pm4k_enforced.keys() | map('regex_replace', '^', '<setting id="')
          | zip(pm4k_enforced.values() | map('string') | map('lower'))
          | map('join', '">') | map('regex_replace', '$', '</setting>') | list }}
+  # Kodi writes the lines back as <setting id="x" default="true">v</setting>:
+  # that attribute is left out of the comparison, else every run stopped Kodi
+  # to rewrite values that were already right.
   when: >-
     pm4k_settings_raw.content is not defined or
-    (pm4k_lines | reject('in', pm4k_settings_raw.content | b64decode) | list | length) > 0
+    (pm4k_lines | reject('in', pm4k_settings_raw.content | b64decode
+                         | regex_replace(' default="(true|false)"', '')) | list | length) > 0
   block:
     - name: Stop Kodi while editing its settings
       become_user: "{{ tv_user }}"

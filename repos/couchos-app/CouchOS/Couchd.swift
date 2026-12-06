@@ -128,6 +128,8 @@ struct Audio: Decodable {
     let volume: Int?
     let muted: Bool
     let sink: String?
+    /// Night mode: louder dialogue, quiet and loud evened out (older couchd: nil).
+    let night: Bool?
 }
 
 struct BluetoothState: Decodable {

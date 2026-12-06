@@ -1,15 +1,17 @@
 - name: CouchOS appliance
   hosts: couchos
   become: true
+  # Each role is tagged with its name: `--tags kodi,couchd` deploys only those.
+  # tv_user always runs: it sets tv_home and the like for the others.
   roles:
-    - base
-    - mdns
-    - tv_user
-    - storage
-    - audio
-    - bluetooth
-    - kodi
-    - uxplay
-    - couchd
-    - dashd
-    - web
+    - {role: base, tags: [base]}
+    - {role: mdns, tags: [mdns]}
+    - {role: tv_user, tags: [tv_user, always]}
+    - {role: storage, tags: [storage]}
+    - {role: audio, tags: [audio]}
+    - {role: bluetooth, tags: [bluetooth]}
+    - {role: kodi, tags: [kodi]}
+    - {role: uxplay, tags: [uxplay]}
+    - {role: couchd, tags: [couchd]}
+    - {role: dashd, tags: [dashd]}
+    - {role: web, tags: [web]}

@@ -39,6 +39,12 @@ struct MoreView: View {
                     }
                     .buttonStyle(.borderless)
                     Toggle("Mute", isOn: Binding(get: { model.audio?.muted ?? false }, set: { _ in model.toggleMute() }))
+                    if model.audio?.night != nil {
+                        Toggle(isOn: Binding(get: { model.audio?.night ?? false }, set: { model.setNightMode($0) })) {
+                            Text("Night mode")
+                            Text("Louder dialogue, explosions held back").font(.caption).foregroundStyle(Brand.muted)
+                        }
+                    }
                 } header: {
                     Text("Sound")
                 } footer: {

@@ -11,9 +11,20 @@
     comment: CouchOS media session
     shell: /usr/sbin/nologin
     password: "*"
-    groups: [video, render, input, audio, plugdev, bluetooth]
+    # pipewire: realtime priority for the audio threads (Debian's
+    # limits.d/25-pw-rlimits.conf gives @pipewire rtprio 95; there is no
+    # RTKit). Without it audio crackles while Kodi decodes DTS in software.
+    groups: [video, render, input, audio, plugdev, bluetooth, pipewire]
     append: true
   register: tv_account
+
+# A new group reaches the user's services only through a new user manager
+# (it lingers, so it never logs out). Restarts Kodi and everything of tv's.
+- name: Restart the media user's session for a new group
+  when: tv_account is changed
+  ansible.builtin.systemd_service:
+    name: "user@{{ tv_account.uid }}.service"
+    state: restarted
 
 - name: Remember the media user's uid and home
   ansible.builtin.set_fact:
@@ -67,6 +78,10 @@
     - .config
     - .config/systemd
     - .config/systemd/user
+    - .config/systemd/user/filter-chain.service.d
+    - .config/pipewire
+    - .config/pipewire/filter-chain.conf.d
+    - .config/pipewire/pipewire-pulse.conf.d
     - .config/containers
     - .config/containers/systemd
     - .config/wireplumber

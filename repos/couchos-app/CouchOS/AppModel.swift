@@ -58,7 +58,9 @@ enum TVApp: String, CaseIterable, Identifiable {
 
     var rpc: (method: String, params: [String: Any]) {
         switch self {
-        case .plex: ("Addons.ExecuteAddon", ["addonid": "script.plexmod"])
+        // PM4K's own "come to the front" (goHome goes through couchd, which
+        // also starts PM4K when it isn't running).
+        case .plex: ("JSONRPC.NotifyAll", ["sender": "script.plexmod", "message": "RESTORE"])
         // service.couchos keeps the catalog ready in memory and opens it on
         // this notification: no add-on to start (seconds on the Pi).
         case .catalog: ("JSONRPC.NotifyAll", ["sender": "couchos", "message": "catalog"])
@@ -238,8 +240,21 @@ final class AppModel {
     }
 
     /// Plex is the TV's home (PM4K kiosk); Kodi's own home is under "Open on TV".
+    /// couchd brings PM4K's window back (its RESTORE notification, at once),
+    /// or starts PM4K when it isn't running, never twice. Starting the add-on
+    /// from here on every press took seconds each time on the Pi and, while
+    /// PM4K was still starting, left a second copy of it running.
     func goHome() {
-        open(.plex)
+        thud.impactOccurred()
+        guard let couchd else { return }
+        Task {
+            do {
+                let _: OK = try await couchd.post("plex/home")
+            } catch {
+                message = "The TV didn't open Plex: \(error.localizedDescription)"
+            }
+            refreshFocusSoon()
+        }
     }
 
     func open(_ app: TVApp) {
@@ -489,6 +504,10 @@ final class AppModel {
 
     func toggleMute() {
         run { [self] api in audio = try await api.post("audio", ["mute": !(audio?.muted ?? false)]) }
+    }
+
+    func setNightMode(_ on: Bool) {
+        run { [self] api in audio = try await api.post("audio", ["night": on]) }
     }
 
     func restartKodi() {

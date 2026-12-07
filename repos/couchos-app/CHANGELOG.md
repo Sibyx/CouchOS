@@ -46,3 +46,4 @@ All notable changes to the CouchOS iOS app.
 - Errors now show wherever you are: on either tab, and in the settings sheet (before, only on Remote). (build 1)
 - Browse no longer shows a spinner forever when no box has been found; it loads as soon as one is. (build 1)
 - Home (Plex) on the Remote tab responds at once and works after watching something; it no longer starts a second copy of Plex on the TV. (build 8)
+- The app no longer crashes when it reads your Reminders lists (the TV's to-do list and Movies to watch). (build 10)

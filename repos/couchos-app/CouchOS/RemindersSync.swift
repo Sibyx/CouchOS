@@ -39,7 +39,8 @@ final class ReminderStore {
     }
 
     /// One reminder, copied out of EventKit (its objects aren't Sendable).
-    struct Item: Sendable {
+    /// Nonisolated: built on EventKit's queue (see `fetch`).
+    nonisolated struct Item: Sendable {
         let id: String
         let title: String
         let notes: String
@@ -71,7 +72,11 @@ final class ReminderStore {
 
     private func fetch(_ predicate: NSPredicate) async -> [Item] {
         await withCheckedContinuation { continuation in
-            store.fetchReminders(matching: predicate) { reminders in
+            // EventKit calls back on its own background queue. Without
+            // @Sendable the closure is main-actor isolated (the module's
+            // default) and Swift's runtime check traps there (TestFlight
+            // crashes, build 6).
+            store.fetchReminders(matching: predicate) { @Sendable reminders in
                 let items = (reminders ?? []).compactMap { reminder -> Item? in
                     let title = (reminder.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let notes = reminder.notes ?? ""
